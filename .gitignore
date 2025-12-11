@@ -1,0 +1,18 @@
+﻿# Node / frontend
+node_modules/
+dist/
+build/
+.env
+.DS_Store
+
+# Python / backend
+__pycache__/
+*.pyc
+venv/
+env/
+
+# General
+*.log
+*.sqlite3
+.idea/
+.vscode/

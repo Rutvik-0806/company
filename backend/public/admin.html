@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Admin Dashboard</title>
+    <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.16/dist/tailwind.min.css"
+    />
+    <style>
+      body {
+        background: linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%);
+      }
+    </style>
+  </head>
+  <body class="bg-slate-50 text-slate-900">
+    <div class="mx-auto max-w-6xl px-6 py-8">
+      <header class="mb-6 flex items-center justify-between">
+        <div>
+          <p class="text-xs uppercase tracking-[0.3em] text-indigo-500">pop</p>
+          <h1 class="text-2xl font-semibold text-slate-900">
+            Admin Chat Dashboard
+          </h1>
+          <p class="text-sm text-slate-600">
+            Review conversations and reply in real time.
+          </p>
+        </div>
+        <button
+          id="logout"
+          class="hidden rounded-lg bg-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-300"
+        >
+          Log out
+        </button>
+      </header>
+
+      <section
+        id="login-card"
+        class="mx-auto max-w-md rounded-xl bg-white p-6 shadow-sm ring-1 ring-slate-200"
+      >
+        <h2 class="text-lg font-semibold text-slate-800">Admin login</h2>
+        <p class="text-sm text-slate-500">
+          Credentials are configured via environment variables.
+        </p>
+        <div class="mt-4 space-y-3">
+          <input
+            id="username"
+            class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+            placeholder="Username"
+          />
+          <input
+            id="password"
+            type="password"
+            class="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+            placeholder="Password"
+          />
+          <button
+            id="login-btn"
+            class="w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+          >
+            Sign in
+          </button>
+          <p id="login-error" class="text-sm text-rose-600"></p>
+        </div>
+      </section>
+
+      <section id="dashboard" class="hidden grid grid-cols-3 gap-6">
+        <div class="col-span-1 space-y-3">
+          <div class="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div class="flex items-center justify-between">
+              <h3 class="text-sm font-semibold text-slate-800">Conversations</h3>
+              <span
+                id="status-dot"
+                class="h-2 w-2 rounded-full bg-amber-500"
+              ></span>
+            </div>
+          </div>
+          <div
+            id="chat-list"
+            class="h-[520px] overflow-y-auto rounded-xl bg-white p-3 shadow-sm ring-1 ring-slate-200"
+          ></div>
+        </div>
+
+        <div class="col-span-2 rounded-xl bg-white shadow-sm ring-1 ring-slate-200">
+          <div class="flex items-center justify-between border-b border-slate-200 px-5 py-3">
+            <div>
+              <p class="text-xs uppercase tracking-[0.2em] text-indigo-500">
+                Session
+              </p>
+              <h3 id="active-session" class="text-lg font-semibold text-slate-900">
+                Select a chat
+              </h3>
+            </div>
+            <label class="flex items-center gap-2 text-sm text-slate-700">
+              <input id="ai-toggle" type="checkbox" class="accent-indigo-600" />
+              AI replies enabled
+            </label>
+          </div>
+
+          <div class="flex h-[520px] flex-col">
+            <div
+              id="message-list"
+              class="flex-1 space-y-3 overflow-y-auto bg-slate-50 px-5 py-4"
+            ></div>
+            <div class="border-t border-slate-200 bg-white px-5 py-4">
+              <div class="flex gap-2">
+                <textarea
+                  id="reply"
+                  class="h-16 flex-1 resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-100"
+                  placeholder="Type a reply to the user..."
+                ></textarea>
+                <button
+                  id="send"
+                  class="h-16 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-500"
+                >
+                  Send
+                </button>
+              </div>
+              <p id="action-hint" class="mt-2 text-xs text-slate-500">
+                Messages are delivered instantly via Socket.IO.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <script>
+      const apiBase = '/api/admin'
+      const chatList = document.getElementById('chat-list')
+      const messageList = document.getElementById('message-list')
+      const dashboard = document.getElementById('dashboard')
+      const loginCard = document.getElementById('login-card')
+      const loginBtn = document.getElementById('login-btn')
+      const logoutBtn = document.getElementById('logout')
+      const sendBtn = document.getElementById('send')
+      const activeSession = document.getElementById('active-session')
+      const aiToggle = document.getElementById('ai-toggle')
+      const statusDot = document.getElementById('status-dot')
+      const loginError = document.getElementById('login-error')
+      const replyBox = document.getElementById('reply')
+      const actionHint = document.getElementById('action-hint')
+
+      let token = localStorage.getItem('admin_token') || ''
+      let socket = null
+      let currentSession = ''
+      let currentMessages = []
+
+      const setConnected = (connected) => {
+        statusDot.className = connected
+          ? 'h-2 w-2 rounded-full bg-emerald-500'
+          : 'h-2 w-2 rounded-full bg-amber-500'
+      }
+
+      const renderMessages = (messages = []) => {
+        currentMessages = messages
+        messageList.innerHTML = ''
+        messages.forEach((msg) => {
+          const row = document.createElement('div')
+          row.className = 'flex ' + (msg.sender === 'admin' ? 'justify-end' : 'justify-start')
+          const bubble = document.createElement('div')
+          bubble.className =
+            'max-w-[75%] rounded-2xl px-4 py-2 text-sm shadow-sm ring-1 ' +
+            (msg.sender === 'admin'
+              ? 'bg-indigo-600 text-white ring-indigo-500'
+              : msg.sender === 'ai'
+                ? 'bg-white text-slate-800 ring-indigo-100'
+                : 'bg-white text-slate-800 ring-slate-200')
+
+          const meta = document.createElement('div')
+          meta.className = 'mb-1 flex items-center gap-2 text-[11px]'
+          meta.innerText = `${msg.sender.toUpperCase()} • ${new Date(
+            msg.timestamp,
+          ).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+          bubble.appendChild(meta)
+
+          const text = document.createElement('p')
+          text.className = 'whitespace-pre-wrap leading-relaxed'
+          text.innerText = msg.content
+          bubble.appendChild(text)
+
+          row.appendChild(bubble)
+          messageList.appendChild(row)
+        })
+        messageList.scrollTop = messageList.scrollHeight
+      }
+
+      const fetchChats = async () => {
+        const res = await fetch(apiBase + '/chats', {
+          headers: { Authorization: 'Bearer ' + token },
+        })
+        if (!res.ok) return
+        const chats = await res.json()
+        chatList.innerHTML = ''
+        chats.forEach((chat) => {
+          const btn = document.createElement('button')
+          btn.className =
+            'flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-left text-sm hover:border-indigo-300'
+          btn.innerHTML = `
+              <div>
+                <div class="font-semibold text-slate-800">${chat.sessionId}</div>
+                <div class="text-xs text-slate-500">Updated ${new Date(
+                  chat.updatedAt,
+                ).toLocaleString()}</div>
+              </div>
+              <span class="text-[10px] rounded-full ${
+                chat.aiEnabled
+                  ? 'bg-emerald-50 text-emerald-700 px-2 py-[3px]'
+                  : 'bg-slate-100 text-slate-600 px-2 py-[3px]'
+              }">${chat.aiEnabled ? 'AI ON' : 'AI OFF'}</span>
+            `
+          btn.onclick = () => loadSession(chat.sessionId)
+          chatList.appendChild(btn)
+        })
+      }
+
+      const loadSession = async (sessionId) => {
+        const res = await fetch(apiBase + '/chats/' + sessionId, {
+          headers: { Authorization: 'Bearer ' + token },
+        })
+        if (!res.ok) return
+        const chat = await res.json()
+        currentSession = chat.sessionId
+        activeSession.innerText = chat.sessionId
+        aiToggle.checked = !!chat.aiEnabled
+        renderMessages(chat.messages || [])
+        actionHint.innerText = 'Connected to session ' + chat.sessionId
+        socket?.emit('subscribe_session', chat.sessionId)
+      }
+
+      const connectSocket = () => {
+        socket = io(window.location.origin, {
+          path: '/socket.io',
+          transports: ['websocket'],
+          auth: {
+            role: 'admin',
+            token,
+          },
+        })
+
+        socket.on('connect', () => setConnected(true))
+        socket.on('disconnect', () => setConnected(false))
+        socket.on('chat_updated', fetchChats)
+        socket.on('message', (msg) => {
+          if (!currentSession || msg.sessionId !== currentSession) return
+          renderMessages([...currentMessages, msg])
+        })
+      }
+
+      const showDashboard = () => {
+        loginCard.classList.add('hidden')
+        dashboard.classList.remove('hidden')
+        logoutBtn.classList.remove('hidden')
+      }
+
+      loginBtn.onclick = async () => {
+        loginError.innerText = ''
+        const username = document.getElementById('username').value
+        const password = document.getElementById('password').value
+        const res = await fetch(apiBase + '/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        })
+        if (!res.ok) {
+          loginError.innerText = 'Invalid credentials'
+          return
+        }
+        const data = await res.json()
+        token = data.token
+        localStorage.setItem('admin_token', token)
+        showDashboard()
+        connectSocket()
+        fetchChats()
+      }
+
+      logoutBtn.onclick = () => {
+        token = ''
+        localStorage.removeItem('admin_token')
+        dashboard.classList.add('hidden')
+        loginCard.classList.remove('hidden')
+        socket?.disconnect()
+      }
+
+      sendBtn.onclick = async () => {
+        const content = replyBox.value.trim()
+        if (!content || !currentSession) return
+        replyBox.value = ''
+        socket?.emit('admin_message', { sessionId: currentSession, content })
+      }
+
+      aiToggle.onchange = async (e) => {
+        if (!currentSession) return
+        await fetch(apiBase + '/chats/' + currentSession + '/toggle-ai', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer ' + token,
+          },
+          body: JSON.stringify({ enabled: e.target.checked }),
+        })
+        fetchChats()
+      }
+
+      if (token) {
+        showDashboard()
+        connectSocket()
+        fetchChats()
+      }
+    </script>
+  </body>
+</html>
+
